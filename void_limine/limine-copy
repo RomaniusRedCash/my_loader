@@ -1,0 +1,65 @@
+#!/bin/sh
+
+INITRAMFS_SRC="$1"
+RAW_VERSION="$2"
+EFI_BOOT="/boot/efi/EFI/void"
+LIMINE_CONF_DIR="/boot/efi/EFI/void_limine"
+
+# Извлекаем ЧИСТУЮ версию ядра (например, 6.18.31_1)
+VERSION=$(echo "$RAW_VERSION" | sed -e 's|.*/||' -e 's/vmlinuz-//' -e 's/initramfs-//' -e 's/\.img//')
+OLD_VERSION=$(ls /boot/efi/EFI/void/initramfs-* | sed -e 's|.*/||' -e 's/vmlinuz-//' -e 's/initramfs-//' -e 's/\.img//')
+
+echo "==> mkinitcpio hook: Синхронизация файлов для Limine..."
+mkdir -p "$EFI_BOOT"
+
+# 2. Ищем файлы предыдущего ядра (любые vmlinuz-*, кроме нашей НОВОЙ версии)
+# и переименовываем их в простой vmlinuz.back / initramfs.back
+for file in "${EFI_BOOT}"/vmlinuz-*; do
+    [ -e "$file" ] || continue
+    # Если этот файл не принадлежит новому ядру, делаем его бэкапом
+    if [ "$file" != "${EFI_BOOT}/vmlinuz-${VERSION}" ]; then
+        echo "--> Перемещение старого ядра в бэкап: $(basename "$file") -> vmlinuz.back"
+        mv -f "$file" "${EFI_BOOT}/vmlinuz.back"
+    fi
+done
+
+for file in "${EFI_BOOT}"/initramfs-*; do
+    [ -e "$file" ] || continue
+    if [ "$file" != "${EFI_BOOT}/initramfs-${VERSION}.img" ]; then
+        echo "--> Перемещение старого initramfs в бэкап: $(basename "$file") -> initramfs.back"
+        mv -f "$file" "${EFI_BOOT}/initramfs.back"
+    fi
+done
+# --------------------------------------
+
+VMLINUZ_SRC="/boot/vmlinuz-${VERSION}"
+INITRAMFS_SRC_REAL="/boot/initramfs-${VERSION}.img"
+
+# 1. Копируем уникальное ядро на EFI
+if [ -f "$VMLINUZ_SRC" ]; then
+    cp -f "$VMLINUZ_SRC" "${EFI_BOOT}/vmlinuz-${VERSION}"
+else
+    echo "==> ERROR: Не найдено ядро ${VMLINUZ_SRC}"
+fi
+
+# 2. Копируем уникальный initramfs на EFI
+if [ -f "$INITRAMFS_SRC_REAL" ]; then
+    cp -f "$INITRAMFS_SRC_REAL" "${EFI_BOOT}/initramfs-${VERSION}.img"
+else
+    echo "==> ERROR: Не найдено initramfs ${INITRAMFS_SRC_REAL}"
+fi
+
+# 3. Безопасная генерация limine.conf из шаблона
+TEMPLATE="/etc/limine.template"
+if [ -f "$TEMPLATE" ]; then
+    echo "--> Генерация актуального limine.conf для версии ${VERSION}..."
+    sed "s/@VERSION@/${VERSION}/g" "$TEMPLATE" > "${LIMINE_CONF_DIR}/limine.conf"
+else
+    echo "==> WARNING: Шаблон ${TEMPLATE} не найден. Конфиг загрузчика не обновлен."
+fi
+
+echo "==> mkinitcpio hook: Готово!"
+
+
+
+
